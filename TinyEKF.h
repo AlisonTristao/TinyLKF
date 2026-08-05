@@ -18,30 +18,40 @@
 #ifndef TINYEKF_H
 #define TINYEKF_H
 
+#include <array>
 #include <cstdint>
 
 // **********************************
 // *       Class of TinyEKF         *
 // **********************************
 
+/**
+ * Q (process noise) and R (measurement noise) are tuning, not filter state:
+ * they only ever change when the operator edits settings.conf and reboots.
+ * Keeping them `const`, set once from the constructor, lets predict()/
+ * update() prove to the optimizer (-O3 -funroll-loops) that these matrices
+ * cannot be aliased/mutated between iterations, which is what actually
+ * unlocks loop unrolling for the matrix multiplications below — a mutable
+ * member reloaded every iteration defeats that. x (state) and P (covariance)
+ * remain mutable: they are the live filter output and change on every
+ * predict()/update() call.
+ */
 class TinyEKF {
 public:
-    TinyEKF() {}
+    using StateMat = std::array<std::array<float, EKF_STATE_DIM>, EKF_STATE_DIM>;
+    using MeasureMat = std::array<std::array<float, EKF_MEASURE_DIM>, EKF_MEASURE_DIM>;
 
-    void init(const float x0[EKF_STATE_DIM], 
-              const float P0[EKF_STATE_DIM][EKF_STATE_DIM], 
-              const float Q_init[EKF_STATE_DIM][EKF_STATE_DIM], 
-              const float R_init[EKF_MEASURE_DIM][EKF_MEASURE_DIM]) {
-        for(uint8_t i = 0; i < EKF_STATE_DIM; i++) {
+    TinyEKF(const float x0[EKF_STATE_DIM],
+            const float P0[EKF_STATE_DIM][EKF_STATE_DIM],
+            const StateMat& Q_init,
+            const MeasureMat& R_init)
+        : Q(Q_init), R(R_init) {
+        for (uint8_t i = 0; i < EKF_STATE_DIM; i++) {
             x[i] = x0[i];
-            for(uint8_t j = 0; j < EKF_STATE_DIM; j++) {
+            for (uint8_t j = 0; j < EKF_STATE_DIM; j++) {
                 P[i][j] = P0[i][j];
-                Q[i][j] = Q_init[i][j];
             }
         }
-        for(uint8_t i = 0; i < EKF_MEASURE_DIM; i++)
-            for(uint8_t j = 0; j < EKF_MEASURE_DIM; j++)
-                R[i][j] = R_init[i][j];
     }
 
     void predict(const float u[EKF_CONTROL_DIM]);
@@ -49,9 +59,9 @@ public:
     float get_state(uint8_t index) const { return x[index]; }
 private:
     float x[EKF_STATE_DIM];
-    float P[EKF_STATE_DIM][EKF_STATE_DIM];  
-    float Q[EKF_STATE_DIM][EKF_STATE_DIM];
-    float R[EKF_MEASURE_DIM][EKF_MEASURE_DIM];
+    float P[EKF_STATE_DIM][EKF_STATE_DIM];
+    const StateMat Q;
+    const MeasureMat R;
 };
 
 #endif // TINYEKF_H
